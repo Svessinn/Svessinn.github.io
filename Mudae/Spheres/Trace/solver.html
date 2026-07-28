@@ -250,158 +250,171 @@
       // --- DEDUCTION ENGINE ---
 
       function getDeductions() {
-        // 1. INITIALIZATION
-        // We create a virtual board to simulate placements and a heatmap for probabilities
-        let virtualRevealed = { ...revealed };
         let heatmap = Array(25)
           .fill(null)
           .map(() => ({}));
         let certain = {};
-        let foundNewCertainty = true;
-        let canContainShip = Array(25).fill(false);
 
-        // Identify which rares we actually know the names of
         const active = getActiveShips();
-        const identifiedRares = [...new Set(Object.values(revealed))].filter((k) => ALL_COLORS[k] && !ALL_COLORS[k].always);
-
-        // Calculate how many rare ships are expected based on the color count
+        const revealedValues = Object.values(revealed);
+        const identifiedRares = [...new Set(revealedValues)].filter((k) => ALL_COLORS[k] && !ALL_COLORS[k].always);
         const totalRaresExpected = Math.max(0, currentColorCount - 5);
-        const missingRaresCount = Math.max(0, totalRaresExpected - identifiedRares.length);
 
-        // 2. PASS 1: GEOMETRIC CERTAINTY (Finding guaranteed segments)
-        while (foundNewCertainty) {
-          foundNewCertainty = false;
-          const currentCounts = {};
-          Object.values(virtualRevealed).forEach((v) => (currentCounts[v] = (currentCounts[v] || 0) + 1));
+        // 1. Touched ships (at least 1 segment on board)
+        const touchedShipKeys = active.filter((color) => revealedValues.includes(color));
 
+        // --- FAST PATH: NO TOUCHED SHIPS ---
+        if (touchedShipKeys.length === 0) {
+          let canContainShip = Array(25).fill(false);
           active.forEach((color) => {
             const ship = ALL_COLORS[color];
-            const foundIdx = Object.keys(virtualRevealed)
-              .filter((k) => virtualRevealed[k] === color)
-              .map(Number);
-
-            // If this ship is already fully placed, skip it
-            if (currentCounts[color] >= ship.len) return;
-
-            // Find all valid horizontal/vertical spots for this ship
-            let validPos = getPossiblePlacements(ship.len).filter((pos) => {
-              if (!foundIdx.every((i) => pos.includes(i))) return false;
-              if (pos.some((i) => virtualRevealed[i] && virtualRevealed[i] !== color)) return false;
-              return true;
-            });
-
-            if (validPos.length === 0) return;
-
-            // If all valid positions share a specific cell, that cell MUST be this ship
-            let intersection = validPos[0].filter((idx) => validPos.every((p) => p.includes(idx)));
-            intersection.forEach((idx) => {
-              if (!virtualRevealed[idx]) {
-                // If it's a common ship or a named rare, we know the exact color
-                if (ship.always || identifiedRares.includes(color)) {
-                  virtualRevealed[idx] = color;
-                  certain[idx] = color;
-                  heatmap[idx] = { [color]: 1 };
-                  foundNewCertainty = true;
+            const validPos = getPossiblePlacements(ship.len);
+            validPos.forEach((pos) => {
+              pos.forEach((idx) => {
+                canContainShip[idx] = true;
+                if (!revealed[idx]) {
+                  heatmap[idx][color] = (heatmap[idx][color] || 0) + 1 / validPos.length;
                 }
-                // If it's a rare we haven't named yet, mark as "Mystery Rare" (?)
-                else if (!certain[idx]) {
-                  certain[idx] = "?";
-                  heatmap[idx] = { "?": 1 };
-                }
-              }
+              });
             });
           });
+
+          const totalShipSegments = 12 + totalRaresExpected * 2;
+          const totalBluesExpected = 25 - totalShipSegments;
+          const bluesRevealed = revealedValues.filter((v) => v === "B").length;
+          const unrevealedCells = Array.from({ length: 25 }, (_, i) => i).filter((i) => !revealed[i]);
+          const blueProb =
+            unrevealedCells.length > 0 ? Math.max(0, totalBluesExpected - bluesRevealed) / unrevealedCells.length : 0;
+
+          for (let i = 0; i < 25; i++) {
+            if (revealed[i]) continue;
+            heatmap[i]["B"] = blueProb;
+            const totalWeight = Object.values(heatmap[i]).reduce((a, b) => a + b, 0);
+            if (totalWeight > 0) {
+              Object.keys(heatmap[i]).forEach((k) => (heatmap[i][k] /= totalWeight));
+            }
+          }
+          return { certain, heatmap };
         }
 
-        // 3. PASS 2: SHIP PROBABILITIES
-        // For every ship that isn't finished, calculate how likely it is to be in each cell
-        active.forEach((color) => {
-          const ship = ALL_COLORS[color];
-          const foundIdx = Object.keys(virtualRevealed)
-            .filter((v) => virtualRevealed[v] === color)
-            .map(Number);
-          if (foundIdx.length >= ship.len) return;
+        // --- RECURSIVE BACKTRACKING FOR TOUCHED SHIPS & BLUE CONSTRAINTS ---
+        const shipsToResolve = touchedShipKeys.map((key) => ({
+          color: key,
+          len: ALL_COLORS[key].len,
+        }));
 
-          let validPos = getPossiblePlacements(ship.len).filter((pos) => {
-            if (!foundIdx.every((i) => pos.includes(i))) return false;
-            if (pos.some((i) => virtualRevealed[i] && virtualRevealed[i] !== color)) return false;
+        let totalValidLayouts = 0;
+        let cellColorCounts = Array(25)
+          .fill(null)
+          .map(() => ({}));
+
+        let currentBoard = Array(25).fill(null);
+        Object.keys(revealed).forEach((idx) => {
+          currentBoard[idx] = revealed[idx];
+        });
+
+        function backtrackTouched(shipIdx) {
+          if (shipIdx === shipsToResolve.length) {
+            // BASE CASE: All touched ships placed!
+            // Verify that NO revealed 'B' cell was overwritten by a ship
+            for (let i = 0; i < 25; i++) {
+              if (revealed[i] === "B" && currentBoard[i] !== "B") return;
+            }
+
+            totalValidLayouts++;
+
+            // Track exact color placements for this valid layout
+            for (let i = 0; i < 25; i++) {
+              const color = currentBoard[i] || "B_candidate"; // Empty space where Blue or untouched ships can go
+              cellColorCounts[i][color] = (cellColorCounts[i][color] || 0) + 1;
+            }
+            return;
+          }
+
+          const ship = shipsToResolve[shipIdx];
+          const color = ship.color;
+          const len = ship.len;
+
+          const existingIdxs = Object.keys(revealed)
+            .filter((i) => revealed[i] === color)
+            .map(Number);
+
+          // If ship is already fully placed on grid (e.g. T length 4), move to next
+          if (existingIdxs.length >= len) {
+            backtrackTouched(shipIdx + 1);
+            return;
+          }
+
+          const possiblePlacements = getPossiblePlacements(len).filter((pos) => {
+            // Must contain all already revealed tiles for this ship
+            if (!existingIdxs.every((idx) => pos.includes(idx))) return false;
+            // Cannot overlap with non-matching tiles already placed on current virtual board
+            if (pos.some((idx) => currentBoard[idx] !== null && currentBoard[idx] !== color)) return false;
             return true;
           });
 
-          validPos.forEach((pos) => {
+          for (const pos of possiblePlacements) {
+            // Temporarily place ship
+            pos.forEach((idx) => (currentBoard[idx] = color));
+
+            backtrackTouched(shipIdx + 1);
+
+            // Backtrack
             pos.forEach((idx) => {
-              canContainShip[idx] = true;
-              if (!revealed[idx] && !certain[idx]) {
-                heatmap[idx][color] = (heatmap[idx][color] || 0) + 1 / validPos.length;
-              }
+              if (!revealed[idx]) currentBoard[idx] = null;
             });
-          });
-        });
-
-        // 4. PASS 3: MYSTERY RARE PROBABILITIES
-        // If we expect rares that haven't been found, distribute that weight across valid rare spots
-        if (missingRaresCount > 0) {
-          let allValidRarePositions = getPossiblePlacements(2).filter((pos) =>
-            pos.every((idx) => !virtualRevealed[idx] || identifiedRares.includes(virtualRevealed[idx])),
-          );
-          allValidRarePositions.forEach((pos) => {
-            pos.forEach((idx) => {
-              canContainShip[idx] = true;
-              if (!revealed[idx] && !certain[idx]) {
-                heatmap[idx]["?"] = (heatmap[idx]["?"] || 0) + missingRaresCount / allValidRarePositions.length;
-              }
-            });
-          });
-        }
-
-        // 5. PASS 4: BLUE (EMPTY) PROBABILITIES
-        // Calculate how many Blue cells are left and distribute them among non-certain cells
-        const totalShipSegments = 12 + totalRaresExpected * 2;
-        const totalBluesExpected = 25 - totalShipSegments;
-        const bluesRevealed = Object.values(revealed).filter((v) => v === "B").length;
-        const bluesCertainCount = Object.values(certain).filter((v) => v === "B").length;
-
-        // Cells that aren't revealed or strictly proven to be a ship
-        const mysteryCells = Array.from({ length: 25 }, (_, i) => i).filter((i) => !revealed[i] && !certain[i]);
-        const bluesToDistribute = Math.max(0, totalBluesExpected - (bluesRevealed + bluesCertainCount));
-        const mysteryBlueProb = mysteryCells.length > 0 ? bluesToDistribute / mysteryCells.length : 0;
-
-        // If a cell physically CANNOT contain any ship, it is 100% Blue
-        for (let i = 0; i < 25; i++) {
-          if (!revealed[i] && !certain[i] && !canContainShip[i]) {
-            certain[i] = "B";
-            heatmap[i] = { "B": 1 };
           }
         }
 
-        // Assign the calculated Blue probability to all possible mystery cells
-        mysteryCells.forEach((idx) => {
-          heatmap[idx]["B"] = (heatmap[idx]["B"] || 0) + mysteryBlueProb;
-        });
+        backtrackTouched(0);
 
-        // 6. FINAL PASS: DYNAMIC NORMALIZATION
-        // This cleans up the data so percentages add up to 100% and hidden rares don't clutter the UI
-        const revealedColors = Object.values(revealed);
-        const rareKeys = ["R", "L", "D", "W"];
+        // --- CALCULATE PROBABILITIES ---
+        const untouchedShipKeys = active.filter((color) => !touchedShipKeys.includes(color));
 
-        for (let i = 0; i < 25; i++) {
-          // If revealed or certain (and not a mystery rare), skip normalization
-          if (revealed[i] || (certain[i] && certain[i] !== "?")) continue;
+        if (totalValidLayouts > 0) {
+          for (let i = 0; i < 25; i++) {
+            if (revealed[i]) continue;
 
-          // Filter out rare names that haven't been started (e.g. don't show "Red" if we haven't found Red)
-          const raresToIgnore = rareKeys.filter((color) => !revealedColors.includes(color));
+            let hasTouchedPlacement = false;
 
-          // Calculate total weight including Blue and Mystery Rare (?)
-          const totalWeight = Object.entries(heatmap[i])
-            .filter(([k]) => !raresToIgnore.includes(k))
-            .reduce((sum, [_, v]) => sum + v, 0);
+            // 1. Calculate probabilities for touched ships (L, D, O, etc.)
+            touchedShipKeys.forEach((color) => {
+              const count = cellColorCounts[i][color] || 0;
+              const prob = count / totalValidLayouts;
+              if (prob > 0) {
+                heatmap[i][color] = prob;
+                hasTouchedPlacement = true;
+              }
+            });
 
-          if (totalWeight > 0) {
-            Object.keys(heatmap[i]).forEach((color) => {
-              if (raresToIgnore.includes(color)) {
-                delete heatmap[i][color]; // Remove the clutter
-              } else {
-                heatmap[i][color] /= totalWeight; // Normalize to 100%
+            // 2. If all valid branches require a touched ship in cell `i`, then Blue probability is strictly 0%!
+            const emptySpaceRatio = (cellColorCounts[i]["B_candidate"] || 0) / totalValidLayouts;
+
+            if (emptySpaceRatio === 0) {
+              // Safe lock: 0% Blue because touched ships MUST occupy this cell in 100% of valid configurations
+              heatmap[i]["B"] = 0;
+            } else {
+              // 3. For cells that CAN be empty, calculate density of untouched ships (e.g. Yellow) and Blue
+              untouchedShipKeys.forEach((color) => {
+                const ship = ALL_COLORS[color];
+                const validPos = getPossiblePlacements(ship.len).filter((pos) =>
+                  pos.every((idx) => !revealed[idx] || revealed[idx] === color),
+                );
+                const cellValidPos = validPos.filter((pos) => pos.includes(i));
+                if (validPos.length > 0 && cellValidPos.length > 0) {
+                  heatmap[i][color] = (cellValidPos.length / validPos.length) * emptySpaceRatio;
+                }
+              });
+
+              // Remaining ratio belongs to Blue
+              const totalOtherProbs = Object.values(heatmap[i]).reduce((a, b) => a + b, 0);
+              heatmap[i]["B"] = Math.max(0, 1 - totalOtherProbs);
+            }
+
+            // 4. Check for 100% certainties
+            Object.entries(heatmap[i]).forEach(([color, prob]) => {
+              if (prob >= 0.999) {
+                certain[i] = color;
               }
             });
           }
