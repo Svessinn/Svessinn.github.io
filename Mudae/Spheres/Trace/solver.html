@@ -249,6 +249,28 @@
 
       // --- DEDUCTION ENGINE ---
 
+      // Helper: Checks if a specific ship of a given length has ONLY one viable orientation/positioning pattern
+      function checkForcedShipCompletion(color, len, validPlacements, heatmap, certain) {
+        const placedIdxs = Object.keys(revealed)
+          .filter((idx) => revealed[idx] === color)
+          .map(Number);
+
+        // If the ship has at least 1 segment on board but isn't complete yet
+        if (placedIdxs.length > 0 && placedIdxs.length < len) {
+          if (validPlacements.length > 0) {
+            // Find cells that appear in 100% of the remaining valid placements for this ship
+            for (let i = 0; i < 25; i++) {
+              if (revealed[i]) continue;
+              const requiredByAll = validPlacements.every((pos) => pos.includes(i));
+              if (requiredByAll) {
+                certain[i] = color;
+                heatmap[i] = { [color]: 1.0 };
+              }
+            }
+          }
+        }
+      }
+
       function getDeductions() {
         let heatmap = Array(25)
           .fill(null)
@@ -261,199 +283,119 @@
         const totalRaresExpected = Math.max(0, currentColorCount - 5);
         const unfoundRaresCount = Math.max(0, totalRaresExpected - identifiedRares.length);
 
-        // 1. Touched ships (at least 1 segment on board)
-        const touchedShipKeys = active.filter((color) => revealedValues.includes(color));
+        const requiredShips = active.filter((k) => k !== "B");
 
-        // Helper to check valid placement for untouched ships without colliding with placed ones
-        function getUntouchedValidPositions(len, requiredEmptyCellCounts, totalLayouts) {
-          return getPossiblePlacements(len).filter((pos) => {
-            if (pos.some((idx) => revealed[idx])) return false;
-            return pos.every((idx) => {
-              if (totalLayouts === 0) return true;
-              const isOccupiedByPlacedShip = touchedShipKeys.some(
-                (tColor) => (requiredEmptyCellCounts[idx][tColor] || 0) === totalLayouts,
-              );
-              return !isOccupiedByPlacedShip;
-            });
-          });
-        }
+        let validPlacementsPerShip = {};
 
-        // --- FAST PATH: NO TOUCHED SHIPS ---
-        if (touchedShipKeys.length === 0) {
-          const commonUntouched = active.filter((k) => ALL_COLORS[k].always);
-          const rareUntouched = active.filter((k) => !ALL_COLORS[k].always && !identifiedRares.includes(k));
+        // Iteratively resolve blockades until no new deductions are made
+        let changed = true;
+        let iterations = 0;
+        const maxIterations = 10; // Safety guard
 
-          // Common ships
-          commonUntouched.forEach((color) => {
-            const ship = ALL_COLORS[color];
-            const validPos = getPossiblePlacements(ship.len);
-            validPos.forEach((pos) => {
-              pos.forEach((idx) => {
-                if (!revealed[idx]) {
-                  heatmap[idx][color] = (heatmap[idx][color] || 0) + 1 / validPos.length;
-                }
-              });
-            });
-          });
+        while (changed && iterations < maxIterations) {
+          changed = false;
+          iterations++;
 
-          // Aggregate RARE ships into '?'
-          if (unfoundRaresCount > 0 && rareUntouched.length > 0) {
-            const sampleRareLen = ALL_COLORS[rareUntouched[0]].len; // Length 2
-            const validPos = getPossiblePlacements(sampleRareLen);
-            validPos.forEach((pos) => {
-              pos.forEach((idx) => {
-                if (!revealed[idx]) {
-                  const rareDensity = 1 / validPos.length;
-                  heatmap[idx]["?"] = (heatmap[idx]["?"] || 0) + rareDensity;
-                }
+          requiredShips.forEach((color) => {
+            const len = ALL_COLORS[color].len;
+            const existingIdxs = Object.keys(revealed)
+              .filter((i) => revealed[i] === color)
+              .map(Number);
+
+            // Filter placements considering revealed AND currently deduced certainties
+            let placements = getPossiblePlacements(len).filter((pos) => {
+              if (!existingIdxs.every((idx) => pos.includes(idx))) return false;
+              return !pos.some((idx) => {
+                const knownColor = revealed[idx] || certain[idx];
+                return knownColor && knownColor !== color;
               });
             });
 
-            // Scale by how many unfound rares exist vs total rare pool
-            const rareMultiplier = unfoundRaresCount;
-            for (let i = 0; i < 25; i++) {
-              if (heatmap[i]["?"]) {
-                heatmap[i]["?"] *= rareMultiplier;
+            validPlacementsPerShip[color] = placements;
+
+            // Case A: Ship has placed segments and all valid remaining placements force specific cells
+            if (existingIdxs.length > 0 && existingIdxs.length < len && placements.length > 0) {
+              for (let i = 0; i < 25; i++) {
+                if (revealed[i] || certain[i]) continue;
+                if (placements.every((pos) => pos.includes(i))) {
+                  certain[i] = color;
+                  changed = true;
+                }
               }
             }
-          }
 
-          const totalShipSegments = 12 + totalRaresExpected * 2;
-          const totalBluesExpected = 25 - totalShipSegments;
-          const bluesRevealed = revealedValues.filter((v) => v === "B").length;
-          const unrevealedCells = Array.from({ length: 25 }, (_, i) => i).filter((i) => !revealed[i]);
-          const blueProb =
-            unrevealedCells.length > 0 ? Math.max(0, totalBluesExpected - bluesRevealed) / unrevealedCells.length : 0;
-
-          for (let i = 0; i < 25; i++) {
-            if (revealed[i]) continue;
-            heatmap[i]["B"] = blueProb;
-            const totalWeight = Object.values(heatmap[i]).reduce((a, b) => a + b, 0);
-            if (totalWeight > 0) {
-              Object.keys(heatmap[i]).forEach((k) => (heatmap[i][k] /= totalWeight));
+            // Case B: Unplaced ship has only 1 valid placement on the entire grid
+            if (existingIdxs.length === 0 && placements.length === 1) {
+              placements[0].forEach((idx) => {
+                if (!revealed[idx] && !certain[idx]) {
+                  certain[idx] = color;
+                  changed = true;
+                }
+              });
             }
-          }
-          return { certain, heatmap };
+          });
         }
 
-        // --- RECURSIVE BACKTRACKING FOR TOUCHED SHIPS & BLUE CONSTRAINTS ---
-        const shipsToResolve = touchedShipKeys.map((key) => ({
-          color: key,
-          len: ALL_COLORS[key].len,
-        }));
-
-        let totalValidLayouts = 0;
-        let cellColorCounts = Array(25)
-          .fill(null)
-          .map(() => ({}));
-
-        let currentBoard = Array(25).fill(null);
-        Object.keys(revealed).forEach((idx) => {
-          currentBoard[idx] = revealed[idx];
+        // Compute cell probabilities for non-certain cells
+        let shipCellCounts = {};
+        requiredShips.forEach((color) => {
+          shipCellCounts[color] = Array(25).fill(0);
+          const placements = validPlacementsPerShip[color];
+          if (placements.length > 0) {
+            placements.forEach((pos) => {
+              pos.forEach((idx) => {
+                shipCellCounts[color][idx]++;
+              });
+            });
+          }
         });
 
-        function backtrackTouched(shipIdx) {
-          if (shipIdx === shipsToResolve.length) {
-            for (let i = 0; i < 25; i++) {
-              if (revealed[i] === "B" && currentBoard[i] !== "B") return;
-            }
+        // Global Blue density
+        const totalShipSegments = 12 + totalRaresExpected * 2;
+        const totalBluesExpected = 25 - totalShipSegments;
+        const bluesRevealed = revealedValues.filter((v) => v === "B").length;
+        const unrevealedCells = Array.from({ length: 25 }, (_, i) => i).filter((i) => !revealed[i]);
 
-            totalValidLayouts++;
+        const remainingBlues = Math.max(0, totalBluesExpected - bluesRevealed);
+        const globalBlueProb = unrevealedCells.length > 0 ? remainingBlues / unrevealedCells.length : 0;
 
-            for (let i = 0; i < 25; i++) {
-              const color = currentBoard[i] || "B_candidate";
-              cellColorCounts[i][color] = (cellColorCounts[i][color] || 0) + 1;
-            }
-            return;
+        // Fill Heatmap
+        for (let i = 0; i < 25; i++) {
+          if (revealed[i]) continue;
+
+          if (certain[i]) {
+            heatmap[i] = { [certain[i]]: 1.0 };
+            continue;
           }
 
-          const ship = shipsToResolve[shipIdx];
-          const color = ship.color;
-          const len = ship.len;
-
-          const existingIdxs = Object.keys(revealed)
-            .filter((i) => revealed[i] === color)
-            .map(Number);
-
-          if (existingIdxs.length >= len) {
-            backtrackTouched(shipIdx + 1);
-            return;
-          }
-
-          const possiblePlacements = getPossiblePlacements(len).filter((pos) => {
-            if (!existingIdxs.every((idx) => pos.includes(idx))) return false;
-            if (pos.some((idx) => currentBoard[idx] !== null && currentBoard[idx] !== color)) return false;
-            return true;
+          requiredShips.forEach((color) => {
+            const placements = validPlacementsPerShip[color];
+            if (placements.length > 0) {
+              const count = shipCellCounts[color][i];
+              if (count > 0) {
+                const prob = count / placements.length;
+                if (!ALL_COLORS[color].always && !identifiedRares.includes(color)) {
+                  heatmap[i]["?"] = (heatmap[i]["?"] || 0) + (prob / Math.max(1, ALL_COLORS[color].len)) * unfoundRaresCount;
+                } else {
+                  heatmap[i][color] = prob;
+                }
+              }
+            }
           });
 
-          for (const pos of possiblePlacements) {
-            pos.forEach((idx) => (currentBoard[idx] = color));
-            backtrackTouched(shipIdx + 1);
-            pos.forEach((idx) => {
-              if (!revealed[idx]) currentBoard[idx] = null;
-            });
+          heatmap[i]["B"] = globalBlueProb;
+
+          // Normalize probabilities to 100%
+          const totalWeight = Object.values(heatmap[i]).reduce((a, b) => a + b, 0);
+          if (totalWeight > 0) {
+            Object.keys(heatmap[i]).forEach((k) => (heatmap[i][k] /= totalWeight));
           }
-        }
 
-        backtrackTouched(0);
-
-        // --- CALCULATE PROBABILITIES ---
-        const untouchedShipKeys = active.filter((color) => !touchedShipKeys.includes(color));
-        const untouchedCommon = untouchedShipKeys.filter((k) => ALL_COLORS[k].always);
-        const untouchedRares = untouchedShipKeys.filter((k) => !ALL_COLORS[k].always && !identifiedRares.includes(k));
-
-        if (totalValidLayouts > 0) {
-          for (let i = 0; i < 25; i++) {
-            if (revealed[i]) continue;
-
-            // 1. Calculate probabilities for touched ships (L, D, O, etc.)
-            touchedShipKeys.forEach((color) => {
-              const count = cellColorCounts[i][color] || 0;
-              const prob = count / totalValidLayouts;
-              if (prob > 0) {
-                heatmap[i][color] = prob;
-              }
-            });
-
-            // 2. Empty space check
-            const emptySpaceRatio = (cellColorCounts[i]["B_candidate"] || 0) / totalValidLayouts;
-
-            if (emptySpaceRatio === 0) {
-              heatmap[i]["B"] = 0;
-            } else {
-              // 3a. Untouched common ships (e.g. Yellow)
-              untouchedCommon.forEach((color) => {
-                const ship = ALL_COLORS[color];
-                const validPos = getUntouchedValidPositions(ship.len, cellColorCounts, totalValidLayouts);
-                const cellValidPos = validPos.filter((pos) => pos.includes(i));
-                if (validPos.length > 0 && cellValidPos.length > 0) {
-                  heatmap[i][color] = (cellValidPos.length / validPos.length) * emptySpaceRatio;
-                }
-              });
-
-              // 3b. Untouched Rare ships (aggregated into '?')
-              if (unfoundRaresCount > 0 && untouchedRares.length > 0) {
-                const sampleRareLen = ALL_COLORS[untouchedRares[0]].len;
-                const validPos = getUntouchedValidPositions(sampleRareLen, cellColorCounts, totalValidLayouts);
-                const cellValidPos = validPos.filter((pos) => pos.includes(i));
-                if (validPos.length > 0 && cellValidPos.length > 0) {
-                  const singleRareProb = (cellValidPos.length / validPos.length) * emptySpaceRatio;
-                  heatmap[i]["?"] = singleRareProb * unfoundRaresCount;
-                }
-              }
-
-              // Remaining ratio belongs to Blue
-              const totalOtherProbs = Object.values(heatmap[i]).reduce((a, b) => a + b, 0);
-              heatmap[i]["B"] = Math.max(0, 1 - totalOtherProbs);
+          Object.entries(heatmap[i]).forEach(([color, prob]) => {
+            if (prob >= 0.999) {
+              certain[i] = color;
             }
-
-            // 4. Check for 100% certainties
-            Object.entries(heatmap[i]).forEach(([color, prob]) => {
-              if (prob >= 0.999) {
-                certain[i] = color;
-              }
-            });
-          }
+          });
         }
 
         return { certain, heatmap };
@@ -492,16 +434,15 @@
           const isLockedByQuota = !ship.always && !userPlacedRares.includes(k) && userPlacedRares.length >= totalRaresAllowed;
           const isFull = k !== "B" && segmentsPlaced >= ship.len;
 
-          // --- RESTORED STRICT GEOMETRIC VALIDATION ---
           let isPhysicallyPossible = true;
           if (selectedIdx !== null && k !== "B") {
             const foundIdx = Object.keys(revealed)
               .filter((idx) => revealed[idx] === k)
               .map(Number);
             const validPositions = getPossiblePlacements(ship.len).filter((pos) => {
-              if (!pos.includes(selectedIdx)) return false; // Must contain the clicked cell
-              if (!foundIdx.every((i) => pos.includes(i))) return false; // Must contain existing segments
-              if (pos.some((i) => revealed[i] && revealed[i] !== k)) return false; // Can't overlap others
+              if (!pos.includes(selectedIdx)) return false;
+              if (!foundIdx.every((i) => pos.includes(i))) return false;
+              if (pos.some((i) => revealed[i] && revealed[i] !== k)) return false;
               return true;
             });
             isPhysicallyPossible = validPositions.length > 0;
@@ -514,7 +455,6 @@
             } else if (cellCertainty === "?") {
               isImpossible = ship.always || isFull || !isPhysicallyPossible;
             } else {
-              // Must have probability > 0 AND be physically possible
               const prob = cellHeatmap[k] || 0;
               const rareProb = !ship.always ? cellHeatmap["?"] || 0 : 0;
               isImpossible = (prob === 0 && rareProb === 0) || !isPhysicallyPossible;
