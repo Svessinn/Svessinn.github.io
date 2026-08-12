@@ -287,10 +287,10 @@
 
         let validPlacementsPerShip = {};
 
-        // Iteratively resolve blockades until no new deductions are made
+        // Iteratively resolve blockades
         let changed = true;
         let iterations = 0;
-        const maxIterations = 10; // Safety guard
+        const maxIterations = 10;
 
         while (changed && iterations < maxIterations) {
           changed = false;
@@ -302,33 +302,35 @@
               .filter((i) => revealed[i] === color)
               .map(Number);
 
-            // Filter placements considering revealed AND currently deduced certainties
             let placements = getPossiblePlacements(len).filter((pos) => {
               if (!existingIdxs.every((idx) => pos.includes(idx))) return false;
               return !pos.some((idx) => {
-                const knownColor = revealed[idx] || certain[idx];
+                const knownColor = revealed[idx] || (certain[idx] !== "?" ? certain[idx] : null);
                 return knownColor && knownColor !== color;
               });
             });
 
             validPlacementsPerShip[color] = placements;
 
-            // Case A: Ship has placed segments and all valid remaining placements force specific cells
+            const isRare = !ALL_COLORS[color].always && !identifiedRares.includes(color);
+            const markColor = isRare ? "?" : color;
+
+            // Case A: Ship has placed segments and remaining placements force specific cells
             if (existingIdxs.length > 0 && existingIdxs.length < len && placements.length > 0) {
               for (let i = 0; i < 25; i++) {
                 if (revealed[i] || certain[i]) continue;
                 if (placements.every((pos) => pos.includes(i))) {
-                  certain[i] = color;
+                  certain[i] = markColor;
                   changed = true;
                 }
               }
             }
 
-            // Case B: Unplaced ship has only 1 valid placement on the entire grid
+            // Case B: Unplaced ship has only 1 valid placement left on the entire grid
             if (existingIdxs.length === 0 && placements.length === 1) {
               placements[0].forEach((idx) => {
                 if (!revealed[idx] && !certain[idx]) {
-                  certain[idx] = color;
+                  certain[idx] = markColor;
                   changed = true;
                 }
               });
@@ -399,6 +401,75 @@
         }
 
         return { certain, heatmap };
+      }
+
+      function setupPicker() {
+        const container = document.getElementById("dynamic-picker");
+        if (!container) return;
+        container.innerHTML = "";
+
+        if (isVictory()) {
+          container.innerHTML = "<div class='picker-victory'>VICTORY!</div>";
+          return;
+        }
+        if (isGameOver()) {
+          container.innerHTML = "<div class='picker-game-over'>GAME OVER</div>";
+          return;
+        }
+
+        const deductions = getDeductions();
+        const cellHeatmap = selectedIdx !== null ? deductions.heatmap[selectedIdx] : {};
+        const cellCertainty = selectedIdx !== null ? deductions.certain[selectedIdx] : null;
+        const revealedValues = Object.values(revealed);
+        const userPlacedRares = [...new Set(revealedValues)].filter((k) => ALL_COLORS[k] && !ALL_COLORS[k].always);
+        const totalRaresAllowed = Math.max(0, currentColorCount - 5);
+
+        Object.keys(ALL_COLORS).forEach((k) => {
+          const ship = ALL_COLORS[k];
+          const btn = document.createElement("button");
+          btn.className = `pick-btn ${ship.class}`;
+          btn.innerText = k;
+
+          const segmentsPlaced = revealedValues.filter((v) => v === k).length;
+          const isLockedByQuota = !ship.always && !userPlacedRares.includes(k) && userPlacedRares.length >= totalRaresAllowed;
+          const isFull = k !== "B" && segmentsPlaced >= ship.len;
+
+          let isPhysicallyPossible = true;
+          if (selectedIdx !== null && k !== "B") {
+            const foundIdx = Object.keys(revealed)
+              .filter((idx) => revealed[idx] === k)
+              .map(Number);
+            const validPositions = getPossiblePlacements(ship.len).filter((pos) => {
+              if (!pos.includes(selectedIdx)) return false;
+              if (!foundIdx.every((i) => pos.includes(i))) return false;
+              if (pos.some((i) => revealed[i] && revealed[i] !== k)) return false;
+              return true;
+            });
+            isPhysicallyPossible = validPositions.length > 0;
+          }
+
+          let isImpossible = false;
+          if (selectedIdx !== null) {
+            if (cellCertainty && cellCertainty !== "?") {
+              isImpossible = k !== cellCertainty;
+            } else if (cellCertainty === "?") {
+              // Allows any unplaced rare ship to be chosen when cell is a guaranteed rare spot (?)
+              isImpossible = ship.always || isFull || !isPhysicallyPossible;
+            } else {
+              const prob = cellHeatmap[k] || 0;
+              const rareProb = !ship.always ? cellHeatmap["?"] || 0 : 0;
+              isImpossible = (prob === 0 && rareProb === 0) || !isPhysicallyPossible;
+            }
+          }
+
+          if (selectedIdx === null || isLockedByQuota || isImpossible || isFull) {
+            btn.disabled = true;
+            btn.style.opacity = "0.2";
+          } else {
+            btn.onclick = () => setTile(k);
+          }
+          container.appendChild(btn);
+        });
       }
 
       // --- UI & INTERACTION ---
