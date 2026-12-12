@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Privacy Policy — Test Bot</title>
+  </head>
+  <body>
+    <header>
+      <h1>Privacy Policy — Test Bot</h1>
+      <p><strong>Last Updated:</strong> December 12, 2026</p>
+      <p>
+        This Privacy Policy explains what data <strong>Test Bot</strong> ("the Bot") collects, how that data is used and stored,
+        and what choices you have regarding your information. By adding or interacting with the Bot on Discord, you acknowledge
+        the practices described below.
+      </p>
+    </header>
+
+    <hr />
+
+    <main>
+      <section>
+        <h2>1. Data We Collect</h2>
+        <p>
+          Test Bot only collects and stores data required to provide its server management, logging, economy, and utility
+          features:
+        </p>
+        <ul>
+          <li><strong>Discord Identifiers:</strong> User IDs, Guild (Server) IDs, Channel IDs, and Role IDs.</li>
+          <li>
+            <strong>Economy & Feature Data:</strong> Virtual balances, inventory items, cooldown timestamps, and user-submitted
+            inputs for commands (such as <code>recipes</code>, <code>actions</code>, or <code>economy</code>).
+          </li>
+          <li>
+            <strong>Moderation & Configuration Settings:</strong> Server-specific settings (e.g., designated log channels,
+            prefix/command configurations) and moderation action records (warnings, mutes, bans, or kick logs).
+          </li>
+          <li>
+            <strong>Event Logs:</strong> When enabled by a server administrator, the Bot processes and forwards server events—such
+            as member joins (<code>guildMemberAdd</code>), member leaves (<code>guildMemberRemove</code>), and deleted message
+            content/metadata (<code>messageDelete</code>)—to the server's designated logging channel.
+          </li>
+        </ul>
+      </section>
+
+      <section>
+        <h2>2. How We Use Collected Data</h2>
+        <p>Collected data is used strictly to:</p>
+        <ul>
+          <li>Operate and maintain core Bot features (moderation, event auditing, economy tracking, and utility commands).</li>
+          <li>Persist user balances and server configurations across sessions and shards.</li>
+          <li>Prevent command abuse, spam, or exploitation of the Bot's systems.</li>
+        </ul>
+        <p>
+          <strong
+            >We do not sell, rent, or trade your data to third parties, nor do we use Discord message content or user data to
+            train machine learning or AI models.</strong
+          >
+        </p>
+      </section>
+
+      <section>
+        <h2>3. Data Storage & Third-Party Infrastructure</h2>
+        <ul>
+          <li>
+            <strong>Database Hosting:</strong> Persistent data is stored in a managed PostgreSQL database hosted via
+            <strong>Supabase</strong>.
+          </li>
+          <li>
+            <strong>Platform Infrastructure:</strong> All interactions occur through the <strong>Discord API</strong> and are
+            subject to
+            <a href="https://discord.com/privacy" target="_blank" rel="noopener noreferrer">Discord's Privacy Policy</a>.
+          </li>
+          <li>
+            <strong>Security:</strong> Access to environment credentials (<code>TOKEN</code>, <code>SUPABASE_KEY</code>) and
+            database tables is restricted to the Bot's runtime environment and maintainer. However, no method of electronic
+            storage is 100% secure.
+          </li>
+        </ul>
+      </section>
+
+      <section>
+        <h2>4. Data Retention</h2>
+        <ul>
+          <li>
+            <strong>Configuration & Economy Data:</strong> Retained for as long as the Bot remains in a server or until a deletion
+            request is processed.
+          </li>
+          <li>
+            <strong>Event & Moderation Logs:</strong> Deleted message events (<code>messageDelete</code>) and member activity logs
+            are primarily posted directly into the Discord channel configured by the server's administrators, where retention is
+            controlled by that server's staff. Any logs stored in Supabase are retained only as long as needed for server
+            administration.
+          </li>
+        </ul>
+      </section>
+
+      <section>
+        <h2>5. Your Rights & Data Deletion</h2>
+        <p>You may request access to or deletion of your stored data at any time:</p>
+        <ul>
+          <li>
+            <strong>Server Owners:</strong> Removing Test Bot from your Discord server stops all further data collection for that
+            server. You may also request full removal of your server's stored records from the database.
+          </li>
+          <li>
+            <strong>Individual Users:</strong> You may request deletion of your personal user records (such as economy data) by
+            contacting the Bot maintainer.
+          </li>
+        </ul>
+      </section>
+
+      <section>
+        <h2>6. Children's Privacy</h2>
+        <p>
+          Test Bot is not intended for individuals under the minimum age required to use Discord in their jurisdiction (13 years
+          old, or older where required by local law). We do not knowingly collect data from underage users.
+        </p>
+      </section>
+
+      <section>
+        <h2>7. Open-Source & Self-Hosted Instances</h2>
+        <p>
+          Test Bot is open-source software licensed under the <strong>MIT License</strong>. This Privacy Policy applies
+          <strong>only</strong> to the official instance operated by <code>Svessinn</code>. If a third party self-hosts a copy of
+          Test Bot, that operator is an independent data controller and is solely responsible for their own database, logging
+          configuration, and privacy disclosures.
+        </p>
+      </section>
+
+      <section>
+        <h2>8. Changes to This Policy</h2>
+        <p>
+          We may update this Privacy Policy from time to time to reflect new commands, database changes, or legal requirements.
+          Updates will be posted with a revised "Last Updated" date.
+        </p>
+      </section>
+
+      <section>
+        <h2>9. Contact</h2>
+        <p>
+          To request data access, data deletion, or ask questions about this Privacy Policy, please open an issue on the
+          <a href="https://github.com/Svessinn/Test-Bot" target="_blank" rel="noopener noreferrer">GitHub Repository</a> or
+          contact the maintainer directly via Discord.
+        </p>
+      </section>
+    </main>
+  </body>
+</html>
